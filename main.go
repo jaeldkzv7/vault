@@ -22,25 +22,32 @@ type TokenStore struct {
 // Renew attempts to renew a child token, ensuring the parent is still valid.
 func (ts *TokenStore) Renew(childID string) error {
 	ts.mu.RLock()
-	child, ok := ts.tokens[childID]
-	ts.mu.RUnlock()
+	defer ts.mu.RUnlock()
 
+	child, ok := ts.tokens[childID]
 	if !ok {
 		return errors.New("child token not found")
 	}
 
-	// Lock parent and child to ensure atomicity during renewal
-	ts.mu.RLock()
-	parent, hasParent := ts.tokens[child.ParentID]
-	ts.mu.RUnlock()
+	if child.ParentID != "" {
+		parent, hasParent := ts.tokens[child.ParentID]
+		if !hasParent {
+			return errors.New("parent token not found")
+		}
 
-	if hasParent {
 		parent.mu.RLock()
+		defer parent.mu.RUnlock()
+
 		if parent.Revoked {
-			parent.mu.RUnlock()
 			return errors.New("parent token is revoked")
 		}
-		parent.mu.RUnlock()
+	}
+
+	child.mu.Lock()
+	defer child.mu.Unlock()
+
+	if child.Revoked {
+		return errors.New("child token is revoked")
 	}
 
 	// Proceed with renewal logic...
